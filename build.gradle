@@ -3,13 +3,13 @@ buildscript {
         mavenCentral()
     }
     dependencies {
-        classpath 'org.yaml:snakeyaml:2.5'
+        classpath 'org.yaml:snakeyaml:2.7'
     }
 }
 
 plugins {
     id 'jacoco'
-    id 'com.diffplug.spotless' version '7.2.1'
+    id 'com.diffplug.spotless' version '8.12.0'
     id 'java-library'
     id 'maven-publish'
 }
@@ -51,14 +51,14 @@ java {
 }
 
 dependencies {
-    implementation 'tools.jackson.core:jackson-databind:3.1.4'
+    implementation 'tools.jackson.core:jackson-databind:3.1.8'
     compileOnly "org.zalava:module-api:${moduleApiVersion.get()}"
 
     testImplementation "org.zalava:module-api:${moduleApiVersion.get()}"
     testImplementation "org.zalava:module-api-test:${moduleApiVersion.get()}"
-    testImplementation 'org.junit.jupiter:junit-jupiter:6.0.1'
-    testImplementation 'org.assertj:assertj-core:4.0.0-M1'
-    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:6.0.1'
+    testImplementation 'org.junit.jupiter:junit-jupiter:6.1.3'
+    testImplementation 'org.assertj:assertj-core:3.27.7'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:6.1.3'
 }
 
 tasks.withType(JavaCompile).configureEach {
@@ -89,6 +89,7 @@ processResources {
 // JAR so Zalava's local artifact upload can read it without network access.
 tasks.register('validateModuleMetadata') {
     inputs.file(moduleMetadataFile)
+    def expectedVersion = project.version.toString()
     doLast {
         def module = moduleMetadata?.modules?.getAt(0)
         ['moduleId', 'version', 'displayName', 'description', 'supportUrl'].each { key ->
@@ -102,8 +103,8 @@ tasks.register('validateModuleMetadata') {
         if (!(module.artifact instanceof Map) || module.artifact.version != module.version) {
             throw new GradleException('module-metadata.yaml artifact.version must match the module version')
         }
-        if (module.version != project.version.toString()) {
-            throw new GradleException("module-metadata.yaml version ${module.version} must match build version ${project.version}")
+        if (module.version != expectedVersion) {
+            throw new GradleException("module-metadata.yaml version ${module.version} must match build version ${expectedVersion}")
         }
         if (!(module.compatibility instanceof Map) || !(module.compatibility.zalavaRuntime instanceof String)) {
             throw new GradleException('module-metadata.yaml compatibility.zalavaRuntime is required')
@@ -127,6 +128,7 @@ tasks.named('jar') {
 
 tasks.register('verifyReleaseArtifact') {
     dependsOn tasks.named('jar')
+    def expectedVersion = project.version.toString()
     doLast {
         def contents = zipTree(tasks.named('jar').get().archiveFile.get().asFile)
         if (contents.matching { include 'module-metadata.yaml' }.isEmpty()) {
@@ -136,8 +138,8 @@ tasks.register('verifyReleaseArtifact') {
                 .matching { include 'module.properties' }
                 .singleFile
                 .getText('UTF-8')
-        if (!moduleProperties.trim().equals("module.version=${project.version}".toString())) {
-            throw new GradleException("module.properties version does not match ${project.version}")
+        if (!moduleProperties.trim().equals("module.version=${expectedVersion}".toString())) {
+            throw new GradleException("module.properties version does not match ${expectedVersion}")
         }
     }
 }
@@ -185,7 +187,7 @@ spotless {
 }
 
 jacoco {
-    toolVersion = '0.8.14'
+    toolVersion = '0.8.16'
 }
 
 tasks.named('test') {
