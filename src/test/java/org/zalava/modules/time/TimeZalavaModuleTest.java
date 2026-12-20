@@ -1,6 +1,7 @@
 package org.zalava.modules.time;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.file.Path;
 import java.time.Instant;
@@ -11,12 +12,24 @@ import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.zalava.api.InvocationContext;
 import org.zalava.api.ZalavaOperationResult;
 import org.zalava.api.ZalavaProvider;
 import org.zalava.api.ZalavaToolDescriptor;
+import org.zalava.api.extensions.surfaces.SurfaceAccessPolicy;
+import org.zalava.api.extensions.surfaces.SurfaceActionDescriptor;
+import org.zalava.api.extensions.surfaces.SurfaceActionRequest;
+import org.zalava.api.extensions.surfaces.SurfaceActionResult;
+import org.zalava.api.extensions.surfaces.SurfaceApiVersion;
+import org.zalava.api.extensions.surfaces.SurfaceDescriptor;
+import org.zalava.api.extensions.surfaces.SurfaceItem;
+import org.zalava.api.extensions.surfaces.SurfaceSection;
+import org.zalava.api.extensions.surfaces.SurfaceSectionKind;
+import org.zalava.api.extensions.surfaces.SurfaceSnapshot;
 import org.zalava.api.testing.ConfigFixture;
 import org.zalava.api.testing.ModuleContractKit;
 import org.zalava.api.testing.ProviderFixture;
+import org.zalava.api.testing.SurfaceExtensionFixture;
 import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -354,6 +367,89 @@ class TimeZalavaModuleTest {
                                   java.util.Map<String, Object>>() {}))))
           .containsEntry("instant", "2026-01-01T00:00:00Z");
     }
+  }
+
+  @Test
+  void declaresWorldClockSurfaceAndSupportsActorIsolatedZoneSelection() {
+    SurfaceExtensionFixture surfaces = kit.surfaces();
+    assertThat(surfaces.descriptors()).hasSize(1);
+    SurfaceDescriptor descriptor = surfaces.descriptors().getFirst();
+    assertThat(descriptor.surfaceId()).isEqualTo("world-clock");
+    assertThat(descriptor.apiVersion()).isEqualTo(SurfaceApiVersion.V1);
+    assertThat(descriptor.accessPolicy()).isEqualTo(SurfaceAccessPolicy.AUTHENTICATED_ACTOR);
+    assertThat(descriptor.actions().stream().map(SurfaceActionDescriptor::actionId))
+        .containsExactly("select-zone", "reset-zone");
+
+    InvocationContext alice = new InvocationContext("alice", true, Map.of());
+    InvocationContext bob = new InvocationContext("bob", true, Map.of());
+    InvocationContext blankActor = new InvocationContext(" ", true, Map.of());
+
+    SurfaceSnapshot initial = surfaces.render("world-clock", alice);
+    assertThat(initial.summary()).isEqualTo("Current time in UTC");
+    assertThat(initial.sections()).hasSize(2);
+    assertThat(initial.sections().get(0).kind()).isEqualTo(SurfaceSectionKind.KEY_VALUE);
+    assertThat(initial.sections().get(0).heading()).isEqualTo("Selected time zone");
+    assertThat(initial.sections().get(1).kind()).isEqualTo(SurfaceSectionKind.ITEM_LIST);
+    assertThat(initial.sections().get(1).heading()).isEqualTo("Quick time zones");
+
+    SurfaceActionResult selected =
+        surfaces.invokeAction(
+            "world-clock", "select-zone", Map.of("zoneId", "Europe/Madrid"), alice);
+    assertThat(selected.status()).isEqualTo(SurfaceActionResult.Status.ACCEPTED);
+    assertThat(selected.updatedSnapshot().summary()).isEqualTo("Current time in Europe/Madrid");
+    SurfaceSection quickZones = selected.updatedSnapshot().sections().get(1);
+    SurfaceItem madridItem =
+        quickZones.items().stream()
+            .filter(item -> item.title().equals("Europe/Madrid"))
+            .findFirst()
+            .orElseThrow();
+    assertThat(madridItem.actionId()).isEqualTo("reset-zone");
+    assertThat(madridItem.badge()).startsWith("Selected · ");
+
+    assertThat(surfaces.render("world-clock", bob).summary()).isEqualTo("Current time in UTC");
+    assertThat(surfaces.render("world-clock", blankActor).summary())
+        .isEqualTo("Current time in UTC");
+
+    SurfaceActionResult reset = surfaces.invokeAction("world-clock", "reset-zone", Map.of(), alice);
+    assertThat(reset.status()).isEqualTo(SurfaceActionResult.Status.ACCEPTED);
+    assertThat(reset.updatedSnapshot().summary()).isEqualTo("Current time in UTC");
+
+    SurfaceActionResult selectedUtc =
+        surfaces.invokeAction("world-clock", "select-zone", Map.of("zoneId", "UTC"), alice);
+    assertThat(selectedUtc.status()).isEqualTo(SurfaceActionResult.Status.ACCEPTED);
+    assertThat(selectedUtc.updatedSnapshot().summary()).isEqualTo("Current time in UTC");
+  }
+
+  @Test
+  void rejectsInvalidZoneValuesAndUndeclaredSurfaceActions() {
+    SurfaceExtensionFixture surfaces = kit.surfaces();
+    InvocationContext alice = new InvocationContext("alice", true, Map.of());
+
+    SurfaceActionResult blank =
+        surfaces.invokeAction("world-clock", "select-zone", Map.of("zoneId", " "), alice);
+    assertThat(blank.status()).isEqualTo(SurfaceActionResult.Status.VALIDATION_FAILED);
+    assertThat(blank.fieldErrors()).containsKey("zoneId");
+
+    SurfaceActionResult missing =
+        surfaces.invokeAction("world-clock", "select-zone", Map.of(), alice);
+    assertThat(missing.status()).isEqualTo(SurfaceActionResult.Status.VALIDATION_FAILED);
+    assertThat(missing.fieldErrors()).containsKey("zoneId");
+
+    SurfaceActionResult unknownZone =
+        surfaces.invokeAction("world-clock", "select-zone", Map.of("zoneId", "Mars/Base"), alice);
+    assertThat(unknownZone.status()).isEqualTo(SurfaceActionResult.Status.VALIDATION_FAILED);
+    assertThat(unknownZone.fieldErrors()).containsKey("zoneId");
+
+    assertThatThrownBy(() -> surfaces.invokeAction("world-clock", "undeclared", Map.of(), alice))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("undeclared");
+
+    SurfaceActionResult directRejected =
+        kit.module()
+            .surfaceExtensions()
+            .getFirst()
+            .handleAction(new SurfaceActionRequest("world-clock", "undeclared", Map.of(), alice));
+    assertThat(directRejected.status()).isEqualTo(SurfaceActionResult.Status.REJECTED);
   }
 
   @SuppressWarnings("unchecked")

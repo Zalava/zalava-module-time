@@ -7,15 +7,18 @@ import java.util.Properties;
 import org.zalava.api.ModuleDescriptor;
 import org.zalava.api.ProviderFactory;
 import org.zalava.api.ZalavaModule;
+import org.zalava.api.extensions.surfaces.ZalavaSurfaceExtension;
 
 public final class TimeZalavaModule implements ZalavaModule {
 
   static final String MODULE_ID = "zalava-module-time";
 
   private final List<ProviderFactory> providerFactories;
+  private final List<ZalavaSurfaceExtension> surfaceExtensions;
 
   public TimeZalavaModule() {
     this.providerFactories = List.of(new TimeProviderFactory());
+    this.surfaceExtensions = List.of(new TimeSurfaceExtension());
   }
 
   @Override
@@ -30,6 +33,11 @@ public final class TimeZalavaModule implements ZalavaModule {
   @Override
   public List<ProviderFactory> providerFactories() {
     return providerFactories;
+  }
+
+  @Override
+  public List<ZalavaSurfaceExtension> surfaceExtensions() {
+    return surfaceExtensions;
   }
 
   static String version() {
